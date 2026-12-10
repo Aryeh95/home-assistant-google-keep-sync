@@ -11,6 +11,8 @@ from homeassistant.components.todo import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -94,18 +96,27 @@ class GoogleKeepTodoListEntity(
         list_id = self._gkeep_list_id
 
         # Perform deletion in Google Keep API for each item
-        for item_id in uids:
-            try:
-                await self.api.async_delete_todo_item(list_id, item_id)
-                _LOGGER.debug("Item %s deleted from Google Keep", item_id)
-            except Exception as e:
-                _LOGGER.error(
-                    "Failed to delete item %s from Google Keep: %s", item_id, e
-                )
+        errors: list[tuple[str, Exception]] = []
+        try:
+            for item_id in uids:
+                try:
+                    await self.api.async_delete_todo_item(list_id, item_id)
+                    _LOGGER.debug("Item %s deleted from Google Keep", item_id)
+                except Exception as e:
+                    _LOGGER.error(
+                        "Failed to delete item %s from Google Keep: %s", item_id, e
+                    )
+                    errors.append((item_id, e))
+        finally:
+            # Resync data with Google Keep
+            await self.coordinator.async_refresh()
+            _LOGGER.debug("Requested data refresh after deletions.")
 
-        # Resync data with Google Keep
-        await self.coordinator.async_refresh()
-        _LOGGER.debug("Requested data refresh after deletions.")
+        if errors:
+            failed_ids = ", ".join(item_id for item_id, _ in errors)
+            raise HomeAssistantError(
+                f"Failed to delete item(s) {failed_ids} from Google Keep"
+            ) from errors[0][1]
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
         """Update a todo item in Google Keep."""
@@ -131,6 +142,9 @@ class GoogleKeepTodoListEntity(
 
         except Exception as e:
             _LOGGER.error("Failed to update item %s in Google Keep: %s", item.uid, e)
+            raise HomeAssistantError(
+                f"Failed to update item {item.uid} in Google Keep: {e}"
+            ) from e
 
         finally:
             # Resync data with Google Keep
@@ -156,6 +170,9 @@ class GoogleKeepTodoListEntity(
 
         except Exception as e:
             _LOGGER.error("Failed to create new item '%s' in Google Keep: %s", text, e)
+            raise HomeAssistantError(
+                f"Failed to create new item in Google Keep: {e}"
+            ) from e
 
         finally:
             # Request refresh to synchronize with Google Keep
@@ -185,6 +202,9 @@ class GoogleKeepTodoListEntity(
 
         except Exception as e:
             _LOGGER.error("Failed to move item %s in Google Keep: %s", uid, e)
+            raise HomeAssistantError(
+                f"Failed to move item {uid} in Google Keep: {e}"
+            ) from e
 
         finally:
             # Resync data with Google Keep
@@ -301,6 +321,21 @@ async def async_setup_entry(
         list_prefix,
         auto_sort,
     )
+
+    # Remove orphaned entities for lists no longer configured to sync
+    selected_set = set(selected_lists)
+    ent_reg = er.async_get(hass)
+    unique_prefix = f"{DOMAIN}.list."
+    for reg_entry in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        if reg_entry.unique_id.startswith(unique_prefix):
+            list_id = reg_entry.unique_id.removeprefix(unique_prefix)
+            if list_id not in selected_set:
+                _LOGGER.info(
+                    "Removing orphaned entity %s for unselected list %s",
+                    reg_entry.entity_id,
+                    list_id,
+                )
+                ent_reg.async_remove(reg_entry.entity_id)
 
     # Filter Google Keep lists based on user selection
     all_lists = await coordinator.api.fetch_all_lists()

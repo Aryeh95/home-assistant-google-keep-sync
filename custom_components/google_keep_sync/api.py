@@ -112,6 +112,7 @@ class GoogleKeepAPI:
         self._authenticated = False
         self._token = token if token else None
         self._last_synced: list[gkeepapi.node.List] = []
+        self._has_synced = False
         _LOGGER.debug("GoogleKeepAPI initialized for user: %s", self._username_redacted)
 
     @staticmethod
@@ -623,9 +624,14 @@ class GoogleKeepAPI:
                 keep_list: gkeepapi.node.List | None = (
                     await self._hass.async_add_executor_job(self._keep.get, list_id)
                 )
-                if keep_list is None:
+                if (
+                    keep_list is None
+                    or keep_list.deleted is True
+                    or keep_list.trashed is True
+                ):
                     _LOGGER.warning(
-                        f"List with ID {list_id} not found. It may have been deleted."
+                        "List with ID %s was not found or was moved to trash.",
+                        list_id,
                     )
                     deleted_list_ids.append(list_id)
                     continue
@@ -656,6 +662,7 @@ class GoogleKeepAPI:
                 _LOGGER.warning("Failed to save Google Keep state: %s", e)
 
             self._last_synced = synced_lists
+            self._has_synced = True
             return synced_lists, deleted_list_ids
 
         except gkeepapi.exception.LoginException as e:
@@ -669,6 +676,8 @@ class GoogleKeepAPI:
             raise GoogleKeepAuthError(str(e)) from e
         except Exception as e:
             _LOGGER.error("Failed to sync with Google Keep: %s", e)
+            if not self._has_synced:
+                raise GoogleKeepConnectionError(str(e)) from e
             return (self._last_synced, [])
 
     @staticmethod

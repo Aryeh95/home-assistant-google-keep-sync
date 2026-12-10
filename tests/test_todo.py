@@ -9,6 +9,11 @@ from homeassistant.components.todo import (
     TodoListEntityFeature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry as HAMockConfigEntry,
+)
 
 from custom_components.google_keep_sync.const import DOMAIN
 from custom_components.google_keep_sync.todo import (
@@ -284,7 +289,8 @@ async def test_async_create_todo_item_exception(mock_api, mock_coordinator):
     item = TodoItem(
         summary="New Task", uid="new_item", status=TodoItemStatus.NEEDS_ACTION
     )
-    await entity.async_create_todo_item(item)
+    with pytest.raises(HomeAssistantError, match="Failed to create new item"):
+        await entity.async_create_todo_item(item)
 
     # Verify that a refresh is requested despite the error
     mock_coordinator.async_refresh.assert_called_once()
@@ -306,7 +312,8 @@ async def test_async_update_todo_item_exception(mock_api, mock_coordinator):
     item = TodoItem(
         summary="Updated Task", uid="item1", status=TodoItemStatus.COMPLETED
     )
-    await entity.async_update_todo_item(item)
+    with pytest.raises(HomeAssistantError, match="Failed to update item"):
+        await entity.async_update_todo_item(item)
 
     # Confirm that a data refresh is still requested
     mock_coordinator.async_refresh.assert_called_once()
@@ -325,7 +332,8 @@ async def test_async_delete_todo_items_exception(mock_api, mock_coordinator):
     entity.api.async_delete_todo_item = AsyncMock(side_effect=Exception("Delete Error"))
     mock_coordinator.async_refresh = AsyncMock()
 
-    await entity.async_delete_todo_items(["item1"])
+    with pytest.raises(HomeAssistantError, match="Failed to delete item"):
+        await entity.async_delete_todo_items(["item1"])
 
     # Verify that async_refresh is called despite the deletion error
     mock_coordinator.async_refresh.assert_called_once()
@@ -442,7 +450,8 @@ async def test_move_todo_item_exception(mock_api, mock_coordinator):
     entity.api.async_move_todo_item = AsyncMock(side_effect=Exception("Move Error"))
     mock_coordinator.async_refresh = AsyncMock()
 
-    await entity.async_move_todo_item("item_1", previous_uid="item_2")
+    with pytest.raises(HomeAssistantError, match="Failed to move item"):
+        await entity.async_move_todo_item("item_1", previous_uid="item_2")
 
     # Verify that async_refresh is called despite the move error
     mock_coordinator.async_refresh.assert_called_once()
@@ -834,3 +843,34 @@ async def test_entity_id_generation_sanitizes_title(
     entity = GoogleKeepTodoListEntity(mock_coordinator, dummy_list, "")
 
     assert entity.entity_id == expected_entity_id
+
+
+async def test_setup_entry_removes_orphaned_entities(
+    hass: HomeAssistant, mock_api, mock_coordinator
+):
+    """Entities in the registry for lists no longer in lists_to_sync are removed."""
+    entry = HAMockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "lists_to_sync": ["list_id_1"],
+            "list_prefix": "",
+            "list_auto_sort": False,
+            "empty_item_placeholder": "",
+        },
+    )
+    entry.add_to_hass(hass)
+    mock_coordinator.api = mock_api
+    hass.data[DOMAIN] = {entry.entry_id: mock_coordinator}
+
+    ent_reg = er.async_get(hass)
+    kept = ent_reg.async_get_or_create(
+        "todo", DOMAIN, f"{DOMAIN}.list.list_id_1", config_entry=entry
+    )
+    orphan = ent_reg.async_get_or_create(
+        "todo", DOMAIN, f"{DOMAIN}.list.list_id_2", config_entry=entry
+    )
+
+    await async_setup_entry(hass, entry, MagicMock())
+
+    assert ent_reg.async_get(kept.entity_id) is not None
+    assert ent_reg.async_get(orphan.entity_id) is None

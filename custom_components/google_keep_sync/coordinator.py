@@ -11,7 +11,10 @@ from homeassistant.core import EventOrigin, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import entity_registry
 from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
-from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import (
+    TimestampDataUpdateCoordinator,
+    UpdateFailed,
+)
 
 from .api import GoogleKeepAPI, GoogleKeepAuthError, ListCase
 from .const import DEFAULT_SYNC_INTERVAL_MINUTES, DOMAIN, format_list_title
@@ -125,6 +128,10 @@ class GoogleKeepSyncCoordinator(TimestampDataUpdateCoordinator[list[GKeepList]])
             ) from error
         except Exception as error:
             _LOGGER.error("Error communicating with API: %s", error, exc_info=True)
+            if self.data is None:
+                raise UpdateFailed(
+                    f"Error communicating with Google Keep: {error}"
+                ) from error
             return self.data
 
     async def _parse_gkeep_data_dict(self) -> dict[str, TodoList]:
