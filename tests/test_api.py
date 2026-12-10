@@ -1,5 +1,6 @@
 """Tests for GoogleKeepAPI."""
 
+import asyncio
 import secrets
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1102,3 +1103,52 @@ async def test_authenticated_required_decorator(google_keep_api, mock_hass):
     # Try to call a method with the decorator when not authenticated
     with pytest.raises(Exception, match="Not authenticated with Google Keep"):
         await google_keep_api.async_create_todo_item("list_id", "test item")
+
+
+async def test_login_with_saved_state_resync_required_recovers_once(
+    google_keep_api, mock_store
+):
+    """ResyncRequiredException performs one full re-auth and persists new state."""
+    mock_store.async_load.return_value = {
+        "token": TEST_TOKEN,
+        "state": TEST_STATE,
+        "username": TEST_USERNAME,
+    }
+    google_keep_api._store = mock_store
+    google_keep_api._token = None
+    google_keep_api._keep.authenticate = AsyncMock(
+        side_effect=[gkeepapi.exception.ResyncRequiredException(), None]
+    )
+
+    assert await google_keep_api.async_login_with_saved_state() is True
+    assert google_keep_api._authenticated is True
+    assert google_keep_api.token == TEST_TOKEN
+    expected_auth_calls = 2
+    assert google_keep_api._keep.authenticate.call_count == expected_auth_calls
+    mock_store.async_save.assert_called_once()
+
+
+async def test_concurrent_api_calls_are_serialized(google_keep_api):
+    """Concurrent API operations do not overlap access to self._keep."""
+    google_keep_api._authenticated = True
+    in_flight = 0
+    max_in_flight = 0
+
+    async def slow_sync():
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        await asyncio.sleep(0.02)
+        in_flight -= 1
+
+    google_keep_api._sync_with_google_keep = slow_sync
+    mock_list = MagicMock(spec=gkeepapi.node.List)
+    mock_list.id = TEST_LIST_ID
+    mock_list.title = "List"
+    google_keep_api._keep.get = MagicMock(return_value=mock_list)
+
+    await asyncio.gather(
+        google_keep_api.async_sync_data([TEST_LIST_ID]),
+        google_keep_api.async_sync_data([TEST_LIST_ID]),
+    )
+    assert max_in_flight == 1
