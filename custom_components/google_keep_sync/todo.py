@@ -211,6 +211,11 @@ class GoogleKeepTodoListEntity(
         list_id = self._gkeep_list_id
 
         try:
+            # Capture pre-sync state before api.async_move_todo_item performs
+            # its pre-reorder sync, so any remote items pulled there still fire
+            # add_item events during coordinator.async_refresh().
+            await self.coordinator.async_capture_pre_sync_state()
+
             # Move the item in Google Keep
             await self.api.async_move_todo_item(list_id, uid, previous_uid)
             _LOGGER.debug(

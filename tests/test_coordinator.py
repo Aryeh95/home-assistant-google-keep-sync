@@ -943,3 +943,112 @@ async def test_initial_update_data_failure_raises_update_failed(
 
     with pytest.raises(UpdateFailed, match="offline"):
         await coordinator._async_update_data()
+
+
+async def test_full_resync_new_list_instances_still_fire_add_item(
+    mock_api: MagicMock, mock_hass: MagicMock, mock_config_entry: MockConfigEntry
+):
+    """Remote items detected even when full resync replaces List objects."""
+    old_item = MagicMock(id="milk", text="Milk", checked=False)
+    old_list = MagicMock(id="list1", title="Shopping")
+    old_list.items = [old_item]
+
+    new_milk = MagicMock(id="milk", text="Milk", checked=False)
+    new_bread = MagicMock(id="bread", text="Bread", checked=False)
+    new_list = MagicMock(id="list1", title="Shopping")
+    new_list.items = [new_milk, new_bread]
+
+    mock_api.async_sync_data = AsyncMock(return_value=([new_list], []))
+    coordinator = GoogleKeepSyncCoordinator(mock_hass, mock_api, mock_config_entry)
+    coordinator.data = [old_list]
+
+    mock_er = MagicMock()
+    mock_er.async_get_entity_id.return_value = "todo.google_keep_shopping"
+    mock_er.async_get.return_value = None
+
+    with (
+        patch(
+            "custom_components.google_keep_sync.coordinator.async_get_entity_registry",
+            return_value=mock_er,
+        ),
+        patch.object(entity_registry, "async_get", return_value=mock_er),
+    ):
+        await coordinator._async_update_data()
+
+    mock_hass.bus.async_fire.assert_called_once_with(
+        EVENT_CALL_SERVICE,
+        {
+            "domain": "todo",
+            "service": "add_item",
+            "service_data": {
+                "item": "Bread",
+                "entity_id": ["todo.google_keep_shopping"],
+            },
+        },
+        origin=EventOrigin.remote,
+    )
+
+
+async def test_unchecking_completed_item_does_not_fire_add_item(
+    mock_api: MagicMock, mock_hass: MagicMock, mock_config_entry: MockConfigEntry
+):
+    """Unchecking an already-known completed item does not fire add_item."""
+    checked_eggs = MagicMock(id="eggs", text="Eggs", checked=True)
+    old_list = MagicMock(id="list1", title="Shopping")
+    old_list.items = [checked_eggs]
+
+    unchecked_eggs = MagicMock(id="eggs", text="Eggs", checked=False)
+    new_list = MagicMock(id="list1", title="Shopping")
+    new_list.items = [unchecked_eggs]
+
+    mock_api.async_sync_data = AsyncMock(return_value=([new_list], []))
+    coordinator = GoogleKeepSyncCoordinator(mock_hass, mock_api, mock_config_entry)
+    coordinator.data = [old_list]
+
+    mock_er = MagicMock()
+    mock_er.async_get_entity_id.return_value = "todo.google_keep_shopping"
+    mock_er.async_get.return_value = None
+
+    with (
+        patch(
+            "custom_components.google_keep_sync.coordinator.async_get_entity_registry",
+            return_value=mock_er,
+        ),
+        patch.object(entity_registry, "async_get", return_value=mock_er),
+    ):
+        await coordinator._async_update_data()
+
+    mock_hass.bus.async_fire.assert_not_called()
+
+
+async def test_capture_pre_sync_state_preserves_remote_add_item_on_in_place_sync(
+    mock_api: MagicMock, mock_hass: MagicMock, mock_config_entry: MockConfigEntry
+):
+    """Capturing state before an out-of-band sync preserves add_item detection."""
+    milk = MagicMock(id="milk", text="Milk", checked=False)
+    shared_list = MagicMock(id="list1", title="Shopping")
+    shared_list.items = [milk]
+
+    coordinator = GoogleKeepSyncCoordinator(mock_hass, mock_api, mock_config_entry)
+    coordinator.data = [shared_list]
+
+    await coordinator.async_capture_pre_sync_state()
+
+    # Simulate api.async_move_todo_item mutating shared_list in-place before refresh
+    shared_list.items.append(MagicMock(id="apples", text="Apples", checked=False))
+    mock_api.async_sync_data = AsyncMock(return_value=([shared_list], []))
+
+    mock_er = MagicMock()
+    mock_er.async_get_entity_id.return_value = "todo.google_keep_shopping"
+    mock_er.async_get.return_value = None
+
+    with (
+        patch(
+            "custom_components.google_keep_sync.coordinator.async_get_entity_registry",
+            return_value=mock_er,
+        ),
+        patch.object(entity_registry, "async_get", return_value=mock_er),
+    ):
+        await coordinator._async_update_data()
+
+    mock_hass.bus.async_fire.assert_called_once()
