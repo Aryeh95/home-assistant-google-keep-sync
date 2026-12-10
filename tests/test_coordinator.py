@@ -7,6 +7,7 @@ import pytest
 from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import EventOrigin
 from homeassistant.helpers import entity_registry
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from requests.exceptions import ConnectionError
 
 from custom_components.google_keep_sync.api import GoogleKeepAPI
@@ -931,3 +932,14 @@ async def test_get_new_items_added_with_new_list(hass, mock_api, mock_config_ent
 
     # No new items should be found for list2 since it's a new list not in original_lists
     assert len(new_items) == 0
+
+
+async def test_initial_update_data_failure_raises_update_failed(
+    hass, mock_api, mock_config_entry
+):
+    """An API failure during first refresh (self.data is None) raises UpdateFailed."""
+    coordinator = GoogleKeepSyncCoordinator(hass, mock_api, mock_config_entry)
+    mock_api.async_sync_data = AsyncMock(side_effect=ConnectionError("offline"))
+
+    with pytest.raises(UpdateFailed, match="offline"):
+        await coordinator._async_update_data()
