@@ -832,3 +832,28 @@ async def test_entity_id_generation_sanitizes_title(
     entity = GoogleKeepTodoListEntity(mock_coordinator, dummy_list, "")
 
     assert entity.entity_id == expected_entity_id
+
+
+async def test_setup_entry_uses_coordinator_data_without_refetching(
+    hass: HomeAssistant, mock_api, mock_config_entry
+):
+    """Platform setup reuses coordinator.data instead of calling fetch_all_lists."""
+    mock_config_entry.data = {
+        **mock_config_entry.data,
+        "lists_to_sync": ["list_id_1"],
+    }
+    mock_config_entry.add_to_hass(hass)
+    gkeep_list = MagicMock(id="list_id_1", title="Groceries")
+    gkeep_list.items = []
+
+    coordinator = AsyncMock()
+    coordinator.api = mock_api
+    coordinator.data = [gkeep_list]
+    hass.data[DOMAIN] = {mock_config_entry.entry_id: coordinator}
+
+    added: list = []
+    await async_setup_entry(hass, mock_config_entry, added.extend)
+
+    assert len(added) == 1
+    assert added[0].unique_id == f"{DOMAIN}.list.list_id_1"
+    mock_api.fetch_all_lists.assert_not_called()
