@@ -874,3 +874,23 @@ async def test_setup_entry_removes_orphaned_entities(
 
     assert ent_reg.async_get(kept.entity_id) is not None
     assert ent_reg.async_get(orphan.entity_id) is None
+
+
+async def test_entity_attaches_account_service_device_info(mock_api):
+    """Entities expose an account-level Google Keep SERVICE DeviceInfo."""
+    coordinator = AsyncMock()
+    coordinator.api = mock_api
+    coordinator.config_entry = MagicMock()
+    coordinator.config_entry.entry_id = "entry_abc"
+    coordinator.config_entry.title = "user@example.com"
+
+    dummy_list = MagicMock(id="list_1", title="Shopping List")
+    dummy_list.items = []
+
+    entity = GoogleKeepTodoListEntity(coordinator, dummy_list, "Keep")
+
+    assert entity.has_entity_name is False
+    assert entity.name == "Keep Shopping List"
+    assert entity.device_info is not None
+    assert entity.device_info["identifiers"] == {(DOMAIN, "entry_abc")}
+    assert entity.device_info["name"] == "Google Keep (user@example.com)"
