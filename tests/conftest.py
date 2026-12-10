@@ -63,7 +63,7 @@ class MockConfigEntry:
         state: ConfigEntryState = ConfigEntryState.NOT_LOADED,
         title: str = "",
         unique_id: str | None = None,
-        version: int = 1,
+        version: int = 3,
         **kwargs: Any,
     ) -> None:
         """Initialize the fake config entry with the given parameters."""
@@ -164,11 +164,12 @@ def mock_config_entry() -> MockConfigEntry:
         domain=DOMAIN,
         data={
             "username": "testuser@example.com",
-            "password": "testpassword",
+            "token": "aas_et/" + "x" * 216,
             "lists_to_sync": [],
             "list_prefix": "",
         },
         unique_id="google_keep_sync.testuser@example.com",
+        version=3,
     )
     return entry
 
