@@ -347,3 +347,65 @@ async def test_remove_entry_without_saved_state(hass: HomeAssistant, hass_storag
     assert result == {"require_restart": False}
     assert hass.config_entries.async_get_entry(entry.entry_id) is None
     assert not [name for name in hass_storage if name.startswith(SAVED_STATE_PREFIX)]
+
+
+async def test_async_service_request_sync_without_prior_success(hass: HomeAssistant):
+    """request_sync refreshes even if last_update_success_time is None."""
+    coordinator = AsyncMock()
+    coordinator.last_update_success_time = None
+    coordinator.async_refresh = AsyncMock()
+
+    await async_service_request_sync(coordinator, None)
+
+    coordinator.async_refresh.assert_awaited_once()
+
+
+async def test_request_sync_refreshes_all_accounts_and_cleans_up_on_unload(
+    hass: HomeAssistant, mock_api
+):
+    """request_sync refreshes every loaded account and unregisters on final unload."""
+    first = _saved_state_entry(hass, "first@example.com")
+    second = _saved_state_entry(hass, "second@example.com")
+
+    assert await hass.config_entries.async_setup(first.entry_id)
+    await hass.async_block_till_done()
+    assert first.state is ConfigEntryState.LOADED
+    assert second.state is ConfigEntryState.LOADED
+    assert hass.services.has_service(GOOGLE_KEEP_DOMAIN, "request_sync")
+
+    coord_first = hass.data[GOOGLE_KEEP_DOMAIN][first.entry_id]
+    coord_second = hass.data[GOOGLE_KEEP_DOMAIN][second.entry_id]
+    past = utcnow() - timedelta(seconds=60)
+    coord_first.last_update_success_time = past
+    coord_second.last_update_success_time = past
+
+    with (
+        patch.object(coord_first, "async_refresh", AsyncMock()) as refresh_first,
+        patch.object(coord_second, "async_refresh", AsyncMock()) as refresh_second,
+    ):
+        await hass.services.async_call(
+            GOOGLE_KEEP_DOMAIN, "request_sync", blocking=True
+        )
+        refresh_first.assert_awaited_once()
+        refresh_second.assert_awaited_once()
+
+    # Unloading the second entry keeps request_sync active for the first
+    assert await hass.config_entries.async_unload(second.entry_id)
+    await hass.async_block_till_done()
+    assert hass.services.has_service(GOOGLE_KEEP_DOMAIN, "request_sync")
+
+    coord_first.last_update_success_time = utcnow() - timedelta(seconds=60)
+    with (
+        patch.object(coord_first, "async_refresh", AsyncMock()) as refresh_first,
+        patch.object(coord_second, "async_refresh", AsyncMock()) as refresh_second,
+    ):
+        await hass.services.async_call(
+            GOOGLE_KEEP_DOMAIN, "request_sync", blocking=True
+        )
+        refresh_first.assert_awaited_once()
+        refresh_second.assert_not_awaited()
+
+    # Unloading the last entry removes the service
+    assert await hass.config_entries.async_unload(first.entry_id)
+    await hass.async_block_till_done()
+    assert not hass.services.has_service(GOOGLE_KEEP_DOMAIN, "request_sync")

@@ -11,7 +11,7 @@ from homeassistant.components.todo import DOMAIN as TODO_DOMAIN
 from homeassistant.components.todo import TodoListEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
@@ -23,6 +23,8 @@ from .const import DOMAIN
 from .coordinator import GoogleKeepSyncCoordinator
 
 PLATFORMS: list[Platform] = [Platform.TODO]
+SERVICE_REQUEST_SYNC = "request_sync"
+SYNC_COOLDOWN_SECONDS = 55
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,17 +76,26 @@ def _filter_unknown_node_type_warning(record: logging.LogRecord) -> bool:
     return True
 
 
-async def async_service_request_sync(coordinator: GoogleKeepSyncCoordinator, call):
-    """Handle the request_sync call."""
-    sync_threshold = 55
-    last_update_timestamp = as_timestamp(coordinator.last_update_success_time)
+async def async_service_request_sync(
+    coordinator: GoogleKeepSyncCoordinator, call: ServiceCall | None = None
+) -> None:
+    """Handle the request_sync call for a single coordinator."""
+    last_update_time = coordinator.last_update_success_time
+    if last_update_time is None:
+        _LOGGER.info("Requesting manual sync.")
+        await coordinator.async_refresh()
+        return
+
+    last_update_timestamp = as_timestamp(last_update_time)
     seconds_since_update = as_timestamp(utcnow()) - last_update_timestamp
 
-    if seconds_since_update > sync_threshold:
+    if seconds_since_update > SYNC_COOLDOWN_SECONDS:
         _LOGGER.info("Requesting manual sync.")
         await coordinator.async_refresh()
     else:
-        time_to_next_allowed_update = round(sync_threshold - seconds_since_update)
+        time_to_next_allowed_update = round(
+            SYNC_COOLDOWN_SECONDS - seconds_since_update
+        )
         _LOGGER.warning(
             "Requesting sync too soon after last update."
             f" Try again in {time_to_next_allowed_update} seconds."
@@ -110,6 +121,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             required_features=[TodoListEntityFeature.MOVE_TODO_ITEM],
         )
     return True
+
+
+async def _async_handle_request_sync(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Handle the request_sync service call across all loaded entries."""
+    for coordinator in list(hass.data.get(DOMAIN, {}).values()):
+        await async_service_request_sync(coordinator, call)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -145,10 +162,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = coordinator
 
-    # Register the request_sync service
-    hass.services.async_register(
-        DOMAIN, "request_sync", partial(async_service_request_sync, coordinator)
-    )
+    # Register the request_sync service once for all entries
+    if not hass.services.has_service(DOMAIN, SERVICE_REQUEST_SYNC):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_REQUEST_SYNC,
+            partial(_async_handle_request_sync, hass),
+        )
 
     # Forward the setup to the todo platform
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -161,6 +181,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id)
+        if not hass.data[DOMAIN] and hass.services.has_service(
+            DOMAIN, SERVICE_REQUEST_SYNC
+        ):
+            hass.services.async_remove(DOMAIN, SERVICE_REQUEST_SYNC)
 
     return unload_ok
 
