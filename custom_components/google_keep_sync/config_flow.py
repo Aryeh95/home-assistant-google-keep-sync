@@ -58,10 +58,6 @@ CHOICES_LIST_CASE = {
 class OptionsFlowHandler(config_entries.OptionsFlow):
     """Handle options for the Google Keep Sync integration."""
 
-    def __init__(self, entry_id: str) -> None:
-        """Initialize options flow."""
-        _LOGGER.debug("Initializing OptionsFlowHandler for %s", entry_id)
-
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
@@ -233,7 +229,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call-arg]
     """Handle a config flow for Google Keep Sync."""
 
-    VERSION = 1
+    VERSION = 3
 
     def __init__(self):
         """Initialize the config flow."""
@@ -310,7 +306,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
         config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
         """Create the options flow."""
-        return OptionsFlowHandler(config_entry.entry_id)
+        return OptionsFlowHandler()
 
     async def validate_input(self, hass: HomeAssistant, data: dict[str, Any]) -> None:
         """Validate the user input allows us to connect."""

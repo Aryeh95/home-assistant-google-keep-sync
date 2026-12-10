@@ -13,7 +13,7 @@ entities in your Home Assistant instance.
 
 ## Requirements
 
-The integration requires Home Assistant 2023.11 or later, due to the fact that todo entities were introduced in that version.
+The integration requires Home Assistant 2024.11 or later.
 
 ## Installation
 
