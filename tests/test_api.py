@@ -1102,3 +1102,44 @@ async def test_authenticated_required_decorator(google_keep_api, mock_hass):
     # Try to call a method with the decorator when not authenticated
     with pytest.raises(Exception, match="Not authenticated with Google Keep"):
         await google_keep_api.async_create_todo_item("list_id", "test item")
+
+
+async def test_trashed_list_treated_as_deleted_while_archived_syncs(
+    google_keep_api, mock_hass
+):
+    """Trashed lists are reported deleted; archived lists keep syncing."""
+    google_keep_api._authenticated = True
+
+    archived_list = MagicMock(spec=gkeepapi.node.List)
+    archived_list.id = "archived_id"
+    archived_list.title = "Archived"
+    archived_list.deleted = False
+    archived_list.trashed = False
+    archived_list.archived = True
+
+    trashed_list = MagicMock(spec=gkeepapi.node.List)
+    trashed_list.id = "trashed_id"
+    trashed_list.title = "Trashed"
+    trashed_list.deleted = False
+    trashed_list.trashed = True
+    trashed_list.archived = False
+
+    lookup = {"archived_id": archived_list, "trashed_id": trashed_list}
+    with patch.object(google_keep_api, "_sync_with_google_keep", AsyncMock()):
+        google_keep_api._keep.get = MagicMock(side_effect=lookup.get)
+        synced, deleted = await google_keep_api.async_sync_data(
+            ["archived_id", "trashed_id"]
+        )
+
+    assert synced == [archived_list]
+    assert deleted == ["trashed_id"]
+
+
+async def test_initial_sync_failure_raises_connection_error(mock_hass):
+    """A failure before any successful sync raises GoogleKeepConnectionError."""
+    api = GoogleKeepAPI(mock_hass, TEST_USERNAME, test_master_token)
+    api._authenticated = True
+    api._sync_with_google_keep = AsyncMock(side_effect=ConnectionError("offline"))
+
+    with pytest.raises(GoogleKeepConnectionError, match="offline"):
+        await api.async_sync_data(["list1"])
