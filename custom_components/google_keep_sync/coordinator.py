@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_registry import async_get as async_get_entity_
 from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator
 
 from .api import GoogleKeepAPI, GoogleKeepAuthError, ListCase
-from .const import DEFAULT_SYNC_INTERVAL_MINUTES, DOMAIN
+from .const import DEFAULT_SYNC_INTERVAL_MINUTES, DOMAIN, format_list_title
 
 _LOGGER = logging.getLogger(__name__)
 TodoItem = namedtuple("TodoItem", ["summary", "checked"])
@@ -280,7 +280,8 @@ class GoogleKeepSyncCoordinator(TimestampDataUpdateCoordinator[list[GKeepList]])
                 _LOGGER.warning("Entity not found in registry for ID: %s", entity_id)
                 continue
 
-            new_name = f"{list_prefix} {gkeep_list.title}".strip()
+            display_title = format_list_title(gkeep_list.title, gkeep_list.id)
+            new_name = f"{list_prefix} {display_title}".strip()
 
             if entity.name:
                 if entity_id not in self._user_named_entities:

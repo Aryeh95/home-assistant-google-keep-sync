@@ -33,6 +33,24 @@ class GoogleKeepConnectionError(Exception):
     """
 
 
+def redact_username(username: str) -> str:
+    """Return a redacted version of the username for logging."""
+    if not username:
+        return "Unknown"
+
+    if "@" in username:
+        local, domain = username.split("@", 1)
+        # Redact the local part: keep only the first character
+        redacted_local = local[0] + "*" * (len(local) - 1) if local else ""
+        # Extract the TLD from the domain if possible
+        if "." in domain:
+            tld = domain.split(".")[-1]
+            return f"{redacted_local}@.{tld}"
+        return f"{redacted_local}@"
+
+    return username[0] + "*" * (len(username) - 1)
+
+
 def _saved_state_store(hass: HomeAssistant, username: str) -> storage.Store:
     """Return the store that holds one account's saved token and Keep state."""
     return storage.Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}.{username}.json")
@@ -96,22 +114,10 @@ class GoogleKeepAPI:
         self._last_synced: list[gkeepapi.node.List] = []
         _LOGGER.debug("GoogleKeepAPI initialized for user: %s", self._username_redacted)
 
-    def redact_username(self, username: str) -> str:
+    @staticmethod
+    def redact_username(username: str) -> str:
         """Return a redacted version of the username for logging."""
-        if not username:
-            return "Unknown"
-
-        if "@" in username:
-            local, domain = username.split("@", 1)
-            # Redact the local part: keep only the first character
-            redacted_local = local[0] + "*" * (len(local) - 1) if local else ""
-            # Extract the TLD from the domain if possible
-            if "." in domain:
-                tld = domain.split(".")[-1]
-                return f"{redacted_local}@.{tld}"
-            return f"{redacted_local}@"
-
-        return username[0] + "*" * (len(username) - 1)
+        return redact_username(username)
 
     @staticmethod
     def is_oauth_token(token: str) -> bool:
