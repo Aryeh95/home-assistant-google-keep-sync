@@ -24,6 +24,7 @@ from custom_components.google_keep_sync import (
     async_setup_entry,
     async_unload_entry,
 )
+from custom_components.google_keep_sync.config_flow import ConfigFlow
 from custom_components.google_keep_sync.const import DOMAIN as GOOGLE_KEEP_DOMAIN
 
 
@@ -347,3 +348,54 @@ async def test_remove_entry_without_saved_state(hass: HomeAssistant, hass_storag
     assert result == {"require_restart": False}
     assert hass.config_entries.async_get_entry(entry.entry_id) is None
     assert not [name for name in hass_storage if name.startswith(SAVED_STATE_PREFIX)]
+
+
+async def test_setup_migrates_v1_entry_to_v3(hass: HomeAssistant, mock_api):
+    """Setting up a version 1 entry triggers migration to version 3."""
+    token = "aas_et/" + secrets.token_urlsafe(32)
+    entry = HAMockConfigEntry(
+        domain=GOOGLE_KEEP_DOMAIN,
+        title="UserA@example.com",
+        unique_id="UserA@example.com",
+        version=1,
+        data={
+            "username": "UserA@example.com",
+            "password": "legacy-password",
+            "token": token,
+            "lists_to_sync": [],
+            "list_prefix": "",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == ConfigFlow.VERSION
+    assert entry.unique_id == f"{GOOGLE_KEEP_DOMAIN}.usera@example.com"
+    assert "password" not in entry.data
+    assert entry.data["token"] == token
+
+
+async def test_setup_fails_migration_when_v2_entry_lacks_token(
+    hass: HomeAssistant, mock_api
+):
+    """Setting up a password-only version 2 entry fails migration cleanly."""
+    entry = HAMockConfigEntry(
+        domain=GOOGLE_KEEP_DOMAIN,
+        title="user@example.com",
+        unique_id=f"{GOOGLE_KEEP_DOMAIN}.user@example.com",
+        version=2,
+        data={
+            "username": "user@example.com",
+            "password": "legacy-password",
+            "lists_to_sync": [],
+        },
+    )
+    entry.add_to_hass(hass)
+
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
