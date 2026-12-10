@@ -2,6 +2,7 @@
     "config": {
         "abort": {
             "already_configured": "Integration is already configured for this user.",
+            "config_entry_not_found": "Configuration entry not found.",
             "reauth_successful": "Reauthentication successful"
         },
         "error": {
@@ -81,6 +82,17 @@
         "abort": {
             "reauth_required": "Reauthentication required",
             "integration_not_setup": "Integration not set up"
+        }
+    },
+    "selector": {
+        "list_item_case": {
+            "options": {
+                "no_change": "Do not change",
+                "upper": "UPPERCASE",
+                "lower": "lowercase",
+                "sentence": "Sentence case",
+                "title": "Title Case"
+            }
         }
     }
 }

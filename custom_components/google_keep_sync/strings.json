@@ -2,6 +2,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "config_entry_not_found": "Configuration entry not found.",
       "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
     },
     "error": {
@@ -16,7 +17,7 @@
     },
     "step": {
       "user": {
-        "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]",
+        "title": "Enter credentials",
         "description": "Enter your Google account's email address and an OAuth token. To get the token, on a computer:\n\n1. Open a private browser window and go to [accounts.google.com/EmbeddedSetup]({embedded_setup_url}). Sign in. If Google asks how you will use the device, choose **I will be using this device**. On the Terms of Service page, click **I agree**.\n2. The page then keeps loading and never finishes. That's expected: don't reload or close it.\n3. Open the developer tools (F12, or Cmd+Option+I on a Mac). In the **Application** tab (Chrome, Edge) or the **Storage** tab (Firefox, Safari), open **Cookies** and select **accounts.google.com**.\n4. Copy the whole **Value** of the `oauth_token` cookie. It starts with `oauth2_4/`.\n5. Paste it below right away. It expires after a short time.\n\nInstructions for each browser: [Getting a Token]({token_help_url}) in the README.",
         "data": {
           "username": "[%key:common::config_flow::data::username%]",
@@ -24,7 +25,7 @@
         }
       },
       "options": {
-        "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]",
+        "title": "Configure options",
         "description": "Choose lists to synchronize and configure other options.",
         "data": {
           "lists_to_sync": "Lists to Sync",
@@ -55,7 +56,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]",
+        "title": "Configure options",
         "description": "Choose lists to synchronize and configure other options.",
         "data": {
           "lists_to_sync": "Lists to Sync",
@@ -76,11 +77,22 @@
       }
     },
     "error": {
-      "list_fetch_error": "Error occurred while fetching lists"
+      "list_fetch_error": "An error occurred while fetching lists."
     },
     "abort": {
-      "reauth_required": "[%key:common::config_flow::abort::reauth_successful%]",
+      "reauth_required": "Reauthentication required",
       "integration_not_setup": "[%key:common::config_flow::abort::cloud_not_connected%]"
+    }
+  },
+  "selector": {
+    "list_item_case": {
+      "options": {
+        "no_change": "Do not change",
+        "upper": "UPPERCASE",
+        "lower": "lowercase",
+        "sentence": "Sentence case",
+        "title": "Title Case"
+      }
     }
   }
 }

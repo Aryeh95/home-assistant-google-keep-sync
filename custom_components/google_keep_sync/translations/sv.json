@@ -2,6 +2,7 @@
     "config": {
         "abort": {
             "already_configured": "Integrationen är redan konfigurerad för denna användare.",
+            "config_entry_not_found": "Konfigurationsposten hittades inte.",
             "reauth_successful": "Om-autentisering lyckades"
         },
         "error": {
@@ -81,6 +82,17 @@
         "abort": {
             "reauth_required": "Omautentisering krävs",
             "integration_not_setup": "Integrationen är inte konfigurerad"
+        }
+    },
+    "selector": {
+        "list_item_case": {
+            "options": {
+                "no_change": "Ändra inte",
+                "upper": "VERSALER",
+                "lower": "gemener",
+                "sentence": "Meningsversalisering",
+                "title": "Titelversalisering"
+            }
         }
     }
 }

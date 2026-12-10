@@ -816,6 +816,8 @@ async def test_supported_features_updates_after_auto_sort_disabled(
         ("Café Items", "todo.google_keep_cafe_items"),
         ("Item #1", "todo.google_keep_item_1"),
         ("a--b__c", "todo.google_keep_a_b_c"),
+        ("", "todo.google_keep_untitled_test_l"),
+        ("   ", "todo.google_keep_untitled_test_l"),
     ],
 )
 async def test_entity_id_generation_sanitizes_title(

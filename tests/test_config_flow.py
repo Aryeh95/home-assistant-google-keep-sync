@@ -1526,3 +1526,65 @@ async def test_form_provides_every_placeholder_in_its_text(
     assert used <= set(result["description_placeholders"])
     for name in used:
         assert result["description_placeholders"][name].startswith("https://")
+
+
+async def test_untitled_lists_receive_fallback_label_in_options(
+    hass: HomeAssistant, mock_google_keep_api
+):
+    """Untitled Google Keep lists display a non-empty fallback label."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "username": "secretuser@example.com",
+            "token": "aas_et/token",
+            "lists_to_sync": [],
+        },
+        unique_id="google_keep_sync.secretuser@example.com",
+    )
+    entry.add_to_hass(hass)
+    mock_google_keep_api.return_value.fetch_all_lists.return_value = [
+        MagicMock(
+            id="abcdef123456",
+            title="",
+            deleted=False,
+            archived=False,
+            trashed=False,
+        )
+    ]
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    assert result["type"] == "form"
+    lists_validator = next(
+        val
+        for key, val in result["data_schema"].schema.items()
+        if getattr(key, "schema", None) == "lists_to_sync"
+    )
+    assert lists_validator.options == {"abcdef123456": "Untitled (abcdef)"}
+
+
+async def test_config_flow_redacts_username_in_logs(
+    hass: HomeAssistant, mock_google_keep_api, caplog: pytest.LogCaptureFixture
+):
+    """Setup and reauth log messages never leak the raw user email address."""
+    raw_email = "privateperson@example.com"
+    caplog.set_level("DEBUG")
+    mock_instance = mock_google_keep_api.return_value
+    mock_instance.token = _new_master_token()
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={"username": raw_email, "token": mock_instance.token},
+    )
+    with patch(
+        "custom_components.google_keep_sync.async_setup_entry",
+        AsyncMock(return_value=True),
+    ):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={"lists_to_sync": []}
+        )
+
+    assert raw_email not in caplog.text
