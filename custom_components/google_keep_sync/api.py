@@ -1,5 +1,6 @@
 """API for synchronization with Google Keep."""
 
+import asyncio
 import functools
 import logging
 import time
@@ -99,6 +100,7 @@ class GoogleKeepAPI:
         self._authenticated = False
         self._token = token if token else None
         self._last_synced: list[gkeepapi.node.List] = []
+        self._lock = asyncio.Lock()
         _LOGGER.debug("GoogleKeepAPI initialized for user: %s", self._username_redacted)
 
     def redact_username(self, username: str) -> str:
@@ -125,6 +127,11 @@ class GoogleKeepAPI:
 
     async def async_login_with_token(self) -> bool:
         """Log in to Google Keep using the current token (OAuth or master)."""
+        async with self._lock:
+            return await self._async_login_with_token_unlocked()
+
+    async def _async_login_with_token_unlocked(self) -> bool:
+        """Log in to Google Keep using the current token while holding self._lock."""
         _LOGGER.debug(
             "Attempting login with token for user: %s", self._username_redacted
         )
@@ -224,6 +231,11 @@ class GoogleKeepAPI:
 
     async def async_login_with_saved_state(self) -> bool:
         """Log in to Google Keep using the saved state and token."""
+        async with self._lock:
+            return await self._async_login_with_saved_state_unlocked()
+
+    async def _async_login_with_saved_state_unlocked(self) -> bool:
+        """Log in using saved state while holding self._lock."""
         _LOGGER.debug(
             "Attempting login with saved state for user: %s", self._username_redacted
         )
@@ -266,9 +278,6 @@ class GoogleKeepAPI:
                     "Full resync required for user %s", self._username_redacted
                 )
                 try:
-                    await self._hass.async_add_executor_job(self._keep.sync, True)
-                    await self._async_save_state_and_token()
-
                     await self._hass.async_add_executor_job(
                         self._keep.authenticate,
                         self._username,
@@ -276,6 +285,8 @@ class GoogleKeepAPI:
                         None,
                         True,
                     )
+                    self._token = saved_token
+                    await self._async_save_state_and_token()
                     self._authenticated = True
                     return True
                 except gkeepapi.exception.LoginException as e:
@@ -331,38 +342,30 @@ class GoogleKeepAPI:
             if at_top
             else gkeepapi.node.NewListItemPlacementValue.Bottom
         )
-        _LOGGER.debug("Creating new todo item in list %s: %s", list_id, text)
-        keep_list = self._keep.get(list_id)
-        if keep_list and isinstance(keep_list, gkeepapi.node.List):
-            await self._hass.async_add_executor_job(
-                keep_list.add,
-                text,
-                False,
-                placement,
-            )
-            _LOGGER.debug("Successfully created new todo item in list %s", list_id)
-            _LOGGER.debug(
-                "Last item: %s, Sort Value: %s",
-                keep_list.children[-1].text,
-                keep_list.items[-1].sort,
-            )
-            _LOGGER.debug(
-                "First item: %s, Sort Value: %s",
-                keep_list.children[0],
-                keep_list.items[0].sort,
-            )
-        else:
-            _LOGGER.error(
-                "List with ID %s not found in Google Keep for user: %s",
-                list_id,
-                self._username_redacted,
-            )
-            raise Exception(f"List with ID {list_id} not found in Google Keep.")
+        _LOGGER.debug("Creating new todo item in list %s", list_id)
+        async with self._lock:
+            keep_list = await self._hass.async_add_executor_job(self._keep.get, list_id)
+            if keep_list and isinstance(keep_list, gkeepapi.node.List):
+                await self._hass.async_add_executor_job(
+                    keep_list.add,
+                    text,
+                    False,
+                    placement,
+                )
+                _LOGGER.debug("Successfully created new todo item in list %s", list_id)
+            else:
+                _LOGGER.error(
+                    "List with ID %s not found in Google Keep for user: %s",
+                    list_id,
+                    self._username_redacted,
+                )
+                raise Exception(f"List with ID {list_id} not found in Google Keep.")
 
     async def async_enable_state_persistence(self) -> None:
         """Start saving the token and Keep state, and save them now."""
-        self._persist_state = True
-        await self._async_save_state_and_token()
+        async with self._lock:
+            self._persist_state = True
+            await self._async_save_state_and_token()
 
     async def _async_save_state_and_token(self) -> None:
         """Save the current state, token, and username of Google Keep."""
@@ -408,21 +411,23 @@ class GoogleKeepAPI:
     async def async_delete_todo_item(self, list_id: str, item_id: str) -> None:
         """Delete a specific item from a Google Keep list."""
         _LOGGER.debug("Deleting todo item %s from list %s", item_id, list_id)
-        keep_list = self._keep.get(list_id)
-        if keep_list and isinstance(keep_list, gkeepapi.node.List):
-            item_to_delete = next(
-                (item for item in keep_list.items if item.id == item_id), None
-            )
-            if item_to_delete:
-                # Delete the item using the delete method on the ListItem object
-                await self._hass.async_add_executor_job(item_to_delete.delete)
-                _LOGGER.debug(
-                    "Item %s deleted from list %s in Google Keep", item_id, list_id
+        async with self._lock:
+            keep_list = await self._hass.async_add_executor_job(self._keep.get, list_id)
+            if keep_list and isinstance(keep_list, gkeepapi.node.List):
+                item_to_delete = next(
+                    (item for item in keep_list.items if item.id == item_id), None
                 )
+                if item_to_delete:
+                    await self._hass.async_add_executor_job(item_to_delete.delete)
+                    _LOGGER.debug(
+                        "Item %s deleted from list %s in Google Keep",
+                        item_id,
+                        list_id,
+                    )
+                else:
+                    _LOGGER.warning("Item %s not found in list %s", item_id, list_id)
             else:
-                _LOGGER.warning("Item %s not found in list %s", item_id, list_id)
-        else:
-            _LOGGER.error("List %s not found in Google Keep", list_id)
+                _LOGGER.error("List %s not found in Google Keep", list_id)
 
     @authenticated_required
     async def async_update_todo_item(
@@ -434,22 +439,25 @@ class GoogleKeepAPI:
     ) -> None:
         """Update an existing item within a list in Google Keep."""
         _LOGGER.debug("Updating todo item %s in list %s", item_id, list_id)
-        keep_list = self._keep.get(list_id)
-        if keep_list and isinstance(keep_list, gkeepapi.node.List):
-            for item in keep_list.items:
-                if item.id == item_id:
-                    if new_text is not None:
-                        item.text = new_text
-                    if checked is not None:
-                        item.checked = checked
-                    _LOGGER.debug(
-                        "Successfully updated item %s in list %s", item_id, list_id
-                    )
-                    break
+        async with self._lock:
+            keep_list = await self._hass.async_add_executor_job(self._keep.get, list_id)
+            if keep_list and isinstance(keep_list, gkeepapi.node.List):
+                for item in keep_list.items:
+                    if item.id == item_id:
+                        if new_text is not None:
+                            item.text = new_text
+                        if checked is not None:
+                            item.checked = checked
+                        _LOGGER.debug(
+                            "Successfully updated item %s in list %s",
+                            item_id,
+                            list_id,
+                        )
+                        break
+                else:
+                    _LOGGER.warning("Item %s not found in list %s", item_id, list_id)
             else:
-                _LOGGER.warning("Item %s not found in list %s", item_id, list_id)
-        else:
-            _LOGGER.error("List %s not found in Google Keep", list_id)
+                _LOGGER.error("List %s not found in Google Keep", list_id)
 
     @authenticated_required
     async def async_move_todo_item(
@@ -459,6 +467,16 @@ class GoogleKeepAPI:
         previous_uid: str | None = None,
     ) -> None:
         """Move a todo item to a new position in a Google Keep list."""
+        async with self._lock:
+            await self._async_move_todo_item_unlocked(list_id, item_id, previous_uid)
+
+    async def _async_move_todo_item_unlocked(
+        self,
+        list_id: str,
+        item_id: str,
+        previous_uid: str | None = None,
+    ) -> None:
+        """Move a todo item while holding self._lock."""
         _LOGGER.debug(
             "Moving todo item %s to position after %s in list %s",
             item_id,
@@ -557,6 +575,13 @@ class GoogleKeepAPI:
         items. Errors it raises, and errors from Google Keep, are passed on:
         when this returns, the change has been uploaded.
         """
+        async with self._lock:
+            await self._async_change_list_unlocked(list_id, change)
+
+    async def _async_change_list_unlocked(
+        self, list_id: str, change: Callable[[gkeepapi.node.List], None]
+    ) -> None:
+        """Apply and upload a change to a list while holding self._lock."""
         # Pull the latest server state first, so the change is checked and
         # made against the current items.
         await self._sync_with_google_keep()
@@ -581,20 +606,22 @@ class GoogleKeepAPI:
     async def fetch_all_lists(self) -> list[gkeepapi.node.List]:
         """Fetch all lists from Google Keep."""
         _LOGGER.debug("Fetching all lists from Google Keep")
+        async with self._lock:
+            # Ensure the API is synced
+            try:
+                await self._hass.async_add_executor_job(self._keep.sync)
+            except ResyncRequiredException as e:
+                _LOGGER.exception("Resync required, performing full resync: %s", e)
+                await self._hass.async_add_executor_job(self._keep.sync, True)
 
-        # Ensure the API is synced
-        try:
-            await self._hass.async_add_executor_job(self._keep.sync)
-        except ResyncRequiredException as e:
-            _LOGGER.exception("Resync required, performing full resync: %s", e)
-            await self._hass.async_add_executor_job(self._keep.sync, True)
-
-        # Retrieve all lists
-        lists = [
-            note for note in self._keep.all() if isinstance(note, gkeepapi.node.List)
-        ]
-        _LOGGER.debug("Fetched %d lists from Google Keep", len(lists))
-        return lists
+            # Retrieve all lists
+            lists = [
+                note
+                for note in self._keep.all()
+                if isinstance(note, gkeepapi.node.List)
+            ]
+            _LOGGER.debug("Fetched %d lists from Google Keep", len(lists))
+            return lists
 
     @exponential_backoff(
         max_retries=5,
@@ -657,6 +684,18 @@ class GoogleKeepAPI:
         change_case: ListCase = ListCase.NO_CHANGE,
     ) -> tuple[list[gkeepapi.node.List], list[str]]:
         """Synchronize data only from configured lists with Google Keep."""
+        async with self._lock:
+            return await self._async_sync_data_unlocked(
+                lists_to_sync, sort_lists, change_case
+            )
+
+    async def _async_sync_data_unlocked(
+        self,
+        lists_to_sync: list[str],
+        sort_lists=False,
+        change_case: ListCase = ListCase.NO_CHANGE,
+    ) -> tuple[list[gkeepapi.node.List], list[str]]:
+        """Synchronize configured lists while holding self._lock."""
         _LOGGER.debug("Starting sync for %d lists", len(lists_to_sync))
         lists_changed: bool = False
         deleted_list_ids: list[str] = []
