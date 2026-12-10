@@ -21,7 +21,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import slugify
 
-from .const import DOMAIN, NEW_ITEM_PLACEMENT_TOP
+from .const import DOMAIN, NEW_ITEM_PLACEMENT_TOP, format_list_title
 from .coordinator import GoogleKeepSyncCoordinator
 from .item_placement import (
     ItemPlacementError,
@@ -61,16 +61,15 @@ class GoogleKeepTodoListEntity(
         self._auto_sort = auto_sort
         self._empty_item_placeholder = empty_item_placeholder
         self._new_items_at_top = self._config_new_items_at_top()
-        self._attr_name = (
-            f"{list_prefix} " if list_prefix else ""
-        ) + f"{gkeep_list.title}"
+        display_title = format_list_title(gkeep_list.title, gkeep_list.id)
+        self._attr_name = (f"{list_prefix} " if list_prefix else "") + display_title
         self._attr_unique_id = f"{DOMAIN}.list.{gkeep_list.id}"
 
         # Set the default entity ID based on the list title.
         # We use a prefix to avoid conflicts with todo entities from other
         # integrations, and so the entities specific to this integration
         # can be filtered easily in developer tools.
-        self.entity_id = self._get_default_entity_id(gkeep_list.title)
+        self.entity_id = self._get_default_entity_id(display_title)
 
         _LOGGER.debug(
             "Initialized GoogleKeepTodoListEntity: name='%s', unique_id='%s', "
@@ -306,7 +305,8 @@ class GoogleKeepTodoListEntity(
             if gkeep_list.id == self._gkeep_list_id:
                 self._gkeep_list = gkeep_list
                 list_prefix = self.coordinator.config_entry.data.get("list_prefix", "")
-                new_name = f"{list_prefix} {gkeep_list.title}".strip()
+                display_title = format_list_title(gkeep_list.title, gkeep_list.id)
+                new_name = f"{list_prefix} {display_title}".strip()
                 if self._attr_name != new_name:
                     self._attr_name = new_name
                 break

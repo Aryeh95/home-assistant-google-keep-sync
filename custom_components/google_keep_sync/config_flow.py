@@ -13,7 +13,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
-from .api import GoogleKeepAPI, GoogleKeepConnectionError, ListCase
+from .api import (
+    GoogleKeepAPI,
+    GoogleKeepConnectionError,
+    ListCase,
+    redact_username,
+)
 from .const import (
     DEFAULT_NEW_ITEM_PLACEMENT,
     DEFAULT_SYNC_INTERVAL_MINUTES,
@@ -22,6 +27,7 @@ from .const import (
     MIN_SYNC_INTERVAL_MINUTES,
     NEW_ITEM_PLACEMENT_BOTTOM,
     NEW_ITEM_PLACEMENT_TOP,
+    format_list_title,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,13 +76,15 @@ def _new_item_placement(user_input: dict[str, Any], auto_sort: bool) -> str:
     return user_input.get("new_item_placement", DEFAULT_NEW_ITEM_PLACEMENT)
 
 
-CHOICES_LIST_CASE = {
-    "no_change": "Do not change",
-    "upper": "UPPERCASE",
-    "lower": "lowercase",
-    "sentence": "Sentence case",
-    "title": "Title Case",
-}
+def _list_case_selector() -> selector.SelectSelector:
+    """Build the translated list-item case selector."""
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[case.value for case in ListCase],
+            mode=selector.SelectSelectorMode.DROPDOWN,
+            translation_key="list_item_case",
+        )
+    )
 
 
 class OptionsFlowHandler(config_entries.OptionsFlow):
@@ -146,7 +154,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             _LOGGER.info(
                 "Fetched %d lists for user %s",
                 len(all_lists),
-                api.redact_username(self.config_entry.data["username"]),
+                redact_username(self.config_entry.data["username"]),
             )
 
             visible_lists = [
@@ -177,8 +185,8 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             # selected so the form's default stays valid
             lists = all_lists
 
-        except Exception:
-            _LOGGER.exception("Error fetching lists: %s")
+        except Exception as err:
+            _LOGGER.exception("Error fetching lists: %s", err)
             errors["base"] = "list_fetch_error"
 
         # Retrieve existing values
@@ -214,8 +222,8 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             or keep_list.id in existing_list_set
         ]
 
-        # Sort the lists by name
-        lists.sort(key=lambda x: x.title)
+        # Sort the lists by display name
+        lists.sort(key=lambda x: format_list_title(x.title, x.id))
 
         return self.async_show_form(
             step_id="init",
@@ -224,19 +232,16 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     vol.Required(
                         "lists_to_sync", default=existing_lists
                     ): cv.multi_select(
-                        {keep_list.id: keep_list.title for keep_list in lists}
+                        {
+                            keep_list.id: format_list_title(
+                                keep_list.title, keep_list.id
+                            )
+                            for keep_list in lists
+                        }
                     ),
                     vol.Optional(
                         "list_item_case", default=list_item_case
-                    ): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=[
-                                selector.SelectOptionDict(value=key, label=value)
-                                for key, value in CHOICES_LIST_CASE.items()
-                            ],
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
+                    ): _list_case_selector(),
                     vol.Optional("list_prefix", default=list_prefix): str,
                     vol.Optional("list_auto_sort", default=auto_sort): bool,
                     vol.Optional(
@@ -294,8 +299,9 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
         if user_input:
             # Perform authentication with provided token only
             username = entry.data["username"]
+            redacted_user = redact_username(username)
             token = user_input.get("token", "")
-            _LOGGER.debug("Attempting reauth authenticate for user %s", username)
+            _LOGGER.debug("Attempting reauth authenticate for user %s", redacted_user)
             if not GoogleKeepAPI.validate_token(token):
                 _LOGGER.warning("Invalid token format during reauth")
                 errors["base"] = "invalid_token_format"
@@ -309,7 +315,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                     success = await api.async_login_with_token()
                 except (CannotConnectError, GoogleKeepConnectionError):
                     _LOGGER.warning(
-                        "Cannot connect during reauth for user %s", username
+                        "Cannot connect during reauth for user %s", redacted_user
                     )
                     errors["base"] = "cannot_connect"
                 else:
@@ -323,7 +329,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                             reason="reauth_successful",
                         )
                     _LOGGER.warning(
-                        "Reauth authentication failed for user %s", username
+                        "Reauth authentication failed for user %s", redacted_user
                     )
                     errors["base"] = "invalid_auth"
 
@@ -404,8 +410,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
         except InvalidTokenFormatError:
             _LOGGER.warning("Invalid token format")
             errors["base"] = "invalid_token_format"
-        except Exception:
-            _LOGGER.exception("Unexpected exception: %s")
+        except Exception as err:
+            _LOGGER.exception("Unexpected exception: %s", err)
             errors["base"] = "unknown"
         return errors
 
@@ -480,7 +486,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 "new_item_placement": _new_item_placement(user_input, auto_sort),
             }
             _LOGGER.info(
-                "Creating config entry for user %s", self.user_data["username"]
+                "Creating config entry for user %s",
+                redact_username(self.user_data["username"]),
             )
             # Save the state from sign-in so setup can resume from it. If this
             # fails, setup signs in with the token in the entry instead.
@@ -515,7 +522,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
             _LOGGER.info(
                 "Fetched %d lists for user %s",
                 len(all_lists),
-                self.user_data["username"],
+                redact_username(self.user_data["username"]),
             )
 
             # Create a set of existing_lists for quick lookup
@@ -546,27 +553,24 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 len(hidden_lists),
             )
 
-            # Sort the lists by name
-            visible_lists.sort(key=lambda x: x.title)
+            # Sort the lists by display name
+            visible_lists.sort(key=lambda x: format_list_title(x.title, x.id))
 
             options_schema = vol.Schema(
                 {
                     vol.Required(
                         "lists_to_sync", default=existing_lists
                     ): cv.multi_select(
-                        {keep_list.id: keep_list.title for keep_list in visible_lists}
+                        {
+                            keep_list.id: format_list_title(
+                                keep_list.title, keep_list.id
+                            )
+                            for keep_list in visible_lists
+                        }
                     ),
                     vol.Optional(
                         "list_item_case", default=list_item_case
-                    ): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=[
-                                selector.SelectOptionDict(value=key, label=value)
-                                for key, value in CHOICES_LIST_CASE.items()
-                            ],
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
+                    ): _list_case_selector(),
                     vol.Optional("list_prefix", default=list_prefix): str,
                     vol.Optional("list_auto_sort", default=auto_sort): bool,
                     vol.Optional(
@@ -594,8 +598,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 errors=errors,
             )
 
-        except Exception:
-            _LOGGER.exception("Error fetching lists: %s")
+        except Exception as err:
+            _LOGGER.exception("Error fetching lists: %s", err)
             errors["base"] = "list_fetch_error"
             return self.async_show_form(
                 step_id="options",
