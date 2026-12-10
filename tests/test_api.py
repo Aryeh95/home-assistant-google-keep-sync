@@ -1244,3 +1244,32 @@ async def test_concurrent_api_calls_are_serialized(google_keep_api):
         google_keep_api.async_sync_data([TEST_LIST_ID]),
     )
     assert max_in_flight == 1
+
+
+def test_assign_sort_values_updates_only_moved_item_in_descending_list():
+    """Moving one item into an already-descending list updates only that item."""
+    GoogleKeepAPI.assign_sort_values([])
+
+    a = MagicMock(id="a", sort=90000)
+    b = MagicMock(id="b", sort=70000)
+    c = MagicMock(id="c", sort=50000)
+    d = MagicMock(id="d", sort=30000)
+
+    # Move d between a (90000) and b (70000) -> midpoint 80000
+    GoogleKeepAPI.assign_sort_values([a, d, b, c], moved_index=1)
+    assert (a.sort, d.sort, b.sort, c.sort) == (90000, 80000, 70000, 50000)
+
+    # Move c to index 0 -> 90000 + 1000
+    GoogleKeepAPI.assign_sort_values([c, a, d, b], moved_index=0)
+    assert (c.sort, a.sort, d.sort, b.sort) == (91000, 90000, 80000, 70000)
+
+    # Move c to end -> 70000 - 1000
+    GoogleKeepAPI.assign_sort_values([a, d, b, c], moved_index=3)
+    assert (a.sort, d.sort, b.sort, c.sort) == (90000, 80000, 70000, 69000)
+
+    # Fallback when adjacent sort values have no integer gap between them
+    tight_hi = MagicMock(id="hi", sort=5001)
+    tight_lo = MagicMock(id="lo", sort=5000)
+    moved = MagicMock(id="m", sort=1000)
+    GoogleKeepAPI.assign_sort_values([tight_hi, moved, tight_lo], moved_index=1)
+    assert tight_hi.sort > moved.sort > tight_lo.sort

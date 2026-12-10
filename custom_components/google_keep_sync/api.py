@@ -541,7 +541,9 @@ class GoogleKeepAPI:
 
             # Reorder items in Google Keep by updating their sort values.
             # The changes are synced when we call sync() below.
-            await self._hass.async_add_executor_job(self.assign_sort_values, all_items)
+            await self._hass.async_add_executor_job(
+                self.assign_sort_values, all_items, target_index
+            )
 
             # Sync the changes to Google Keep
             try:
@@ -724,25 +726,53 @@ class GoogleKeepAPI:
             return (self._last_synced, [])
 
     @staticmethod
-    def assign_sort_values(items: list[gkeepapi.node.ListItem]) -> None:
+    def _single_item_sort_value(
+        items: list[gkeepapi.node.ListItem], moved_index: int
+    ) -> int | None:
+        """Return a new sort value for items[moved_index] without touching neighbors."""
+        others = items[:moved_index] + items[moved_index + 1 :]
+        for item in others:
+            sort_val = getattr(item, "sort", None)
+            if not isinstance(sort_val, int) or isinstance(sort_val, bool):
+                return None
+        if any(others[i].sort <= others[i + 1].sort for i in range(len(others) - 1)):
+            return None
+        if moved_index == 0:
+            return others[0].sort + 1000
+        if moved_index == len(items) - 1:
+            return others[-1].sort - 1000
+        prev_sort = items[moved_index - 1].sort
+        next_sort = items[moved_index + 1].sort
+        return (prev_sort + next_sort) // 2 if prev_sort - next_sort > 1 else None
+
+    @staticmethod
+    def assign_sort_values(
+        items: list[gkeepapi.node.ListItem], moved_index: int | None = None
+    ) -> None:
         """Assign sort values so that the items keep the given order in Keep.
 
-        Google Keep uses sort values (timestamps) to determine order and sorts
-        in DESCENDING order, so the first item gets the highest value. Items
-        whose sort value is already correct are left untouched so they aren't
-        marked dirty and re-uploaded.
+        Google Keep uses sort values to determine order and sorts in DESCENDING
+        order, so the first item gets the highest value. When a single item is
+        moved into an otherwise descending list and there is room between its
+        new neighbors, only that moved item's sort value is updated so the rest
+        of the list isn't marked dirty and re-uploaded.
         """
-        # Use the maximum existing sort value as a base to stay above the rest.
+        if not items:
+            return
+
+        if len(items) > 1 and moved_index is not None and 0 <= moved_index < len(items):
+            single_sort = GoogleKeepAPI._single_item_sort_value(items, moved_index)
+            if single_sort is not None:
+                if items[moved_index].sort != single_sort:
+                    items[moved_index].sort = single_sort
+                return
+
         existing_sorts = [
             item.sort for item in items if hasattr(item, "sort") and item.sort
         ]
-        if existing_sorts:
-            base_sort = max(existing_sorts)
-        else:
-            # If no sort values exist, use current time in microseconds
-            base_sort = int(time.time() * 1000000)
-
-        # Decrement by 1000 microseconds (1 millisecond) per position.
+        base_sort = (
+            max(existing_sorts) if existing_sorts else int(time.time() * 1000000)
+        )
         for i, item in enumerate(items):
             new_sort = base_sort - (i * 1000)
             if item.sort != new_sort:

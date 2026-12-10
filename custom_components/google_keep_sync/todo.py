@@ -361,11 +361,18 @@ async def async_setup_entry(
                 )
                 ent_reg.async_remove(reg_entry.entity_id)
 
-    # Filter Google Keep lists based on user selection
-    all_lists = await coordinator.api.fetch_all_lists()
-    _LOGGER.debug("Fetched %d total lists from Google Keep", len(all_lists))
-
-    lists_to_sync = [lst for lst in all_lists if lst.id in selected_lists]
+    # Use lists already synced during coordinator.async_config_entry_first_refresh()
+    # when available, avoiding an extra un-retried Google Keep sync on startup.
+    if not selected_set:
+        lists_to_sync = []
+    elif coordinator.data is not None and all(
+        hasattr(lst, "id") for lst in coordinator.data
+    ):
+        lists_to_sync = [lst for lst in coordinator.data if lst.id in selected_set]
+    else:
+        all_lists = await coordinator.api.fetch_all_lists()
+        _LOGGER.debug("Fetched %d total lists from Google Keep", len(all_lists))
+        lists_to_sync = [lst for lst in all_lists if lst.id in selected_set]
     _LOGGER.debug("Filtered %d lists for syncing", len(lists_to_sync))
 
     entities = [
