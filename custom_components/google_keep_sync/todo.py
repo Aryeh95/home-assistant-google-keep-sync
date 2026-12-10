@@ -14,6 +14,7 @@ from homeassistant.components.todo import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -40,7 +41,7 @@ class GoogleKeepTodoListEntity(
 ):
     """A To-do List representation of a Google Keep List."""
 
-    _attr_has_entity_name = True
+    _attr_has_entity_name = False
     # The map changes with every indent and grows with the list, so keep it
     # out of the recorder's history.
     _unrecorded_attributes = frozenset({ATTR_ITEM_CHILDREN})
@@ -65,6 +66,24 @@ class GoogleKeepTodoListEntity(
             f"{list_prefix} " if list_prefix else ""
         ) + f"{gkeep_list.title}"
         self._attr_unique_id = f"{DOMAIN}.list.{gkeep_list.id}"
+
+        entry = getattr(coordinator, "config_entry", None)
+        entry_id = getattr(entry, "entry_id", None)
+        if isinstance(entry_id, str) and entry_id:
+            entry_title = getattr(entry, "title", None)
+            service_name = (
+                f"Google Keep ({entry_title})"
+                if isinstance(entry_title, str) and entry_title
+                else "Google Keep"
+            )
+            self._attr_device_info = DeviceInfo(
+                entry_type=DeviceEntryType.SERVICE,
+                identifiers={(DOMAIN, entry_id)},
+                manufacturer="Google",
+                model="Google Keep",
+                name=service_name,
+                configuration_url="https://keep.google.com",
+            )
 
         # Set the default entity ID based on the list title.
         # We use a prefix to avoid conflicts with todo entities from other
