@@ -1,6 +1,7 @@
 """API for synchronization with Google Keep."""
 
 import functools
+import hashlib
 import logging
 import time
 from enum import StrEnum
@@ -9,13 +10,13 @@ import gkeepapi
 import gpsoauth
 from gkeepapi.exception import ResyncRequiredException
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import storage
+from homeassistant.helpers import instance_id, storage
 
 from .exponential_backoff import exponential_backoff
 
 STORAGE_KEY = "google_keep_sync"
 STORAGE_VERSION = 1
-ANDROID_ID = "0123456789abcdef"  # Default Android ID, used for OAuth token exchange
+ANDROID_ID_HEX_LENGTH = 16
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,6 +50,13 @@ def redact_username(username: str) -> str:
         return f"{redacted_local}@"
 
     return username[0] + "*" * (len(username) - 1)
+
+
+async def _async_resolve_android_id(hass: HomeAssistant, username: str) -> str:
+    """Return a deterministic 16-hex-char Android ID per HA instance and account."""
+    inst_uuid = await instance_id.async_get(hass)
+    seed = f"{inst_uuid}:{username.strip().lower()}"
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:ANDROID_ID_HEX_LENGTH]
 
 
 def _saved_state_store(hass: HomeAssistant, username: str) -> storage.Store:
@@ -141,10 +149,13 @@ class GoogleKeepAPI:
             token_to_use = orig_token
             is_oauth = self.is_oauth_token(orig_token)
             if is_oauth:
+                resolved_android_id = await _async_resolve_android_id(
+                    self._hass, self._username
+                )
 
                 def exchange_token():
                     master_response = gpsoauth.exchange_token(
-                        self._username, orig_token, ANDROID_ID
+                        self._username, orig_token, resolved_android_id
                     )
                     if "Token" not in master_response:
                         _LOGGER.error(

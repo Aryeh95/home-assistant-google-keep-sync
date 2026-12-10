@@ -7,10 +7,12 @@ import gkeepapi
 import pytest
 
 from custom_components.google_keep_sync.api import (
+    ANDROID_ID_HEX_LENGTH,
     GoogleKeepAPI,
     GoogleKeepAuthError,
     GoogleKeepConnectionError,
     ListCase,
+    _async_resolve_android_id,
     async_remove_saved_state,
 )
 
@@ -35,6 +37,16 @@ async def _run_sync(f, *args, **kwargs):
     if hasattr(result, "__await__"):
         return await result
     return result
+
+
+@pytest.fixture(autouse=True)
+def mock_instance_id():
+    """Give every test a fixed Home Assistant instance ID, even on a MagicMock hass."""
+    with patch(
+        "custom_components.google_keep_sync.api.instance_id.async_get",
+        AsyncMock(return_value="test-instance-id"),
+    ):
+        yield
 
 
 @pytest.fixture
@@ -1143,3 +1155,42 @@ async def test_initial_sync_failure_raises_connection_error(mock_hass):
 
     with pytest.raises(GoogleKeepConnectionError, match="offline"):
         await api.async_sync_data(["list1"])
+
+
+async def test_per_account_android_id_is_unique_and_deterministic(hass):
+    """Each account derives its own deterministic 16-hex-char Android ID."""
+    id_user1_a = await _async_resolve_android_id(hass, "first@example.com")
+    id_user1_b = await _async_resolve_android_id(hass, "FIRST@example.com")
+    id_user2 = await _async_resolve_android_id(hass, "second@example.com")
+
+    assert len(id_user1_a) == ANDROID_ID_HEX_LENGTH
+    assert all(ch in "0123456789abcdef" for ch in id_user1_a)
+    assert id_user1_a == id_user1_b
+    assert id_user1_a != id_user2
+    assert id_user1_a != "0123456789abcdef"
+
+    api = GoogleKeepAPI(
+        hass, "first@example.com", test_oauth_token, persist_state=False
+    )
+    with (
+        patch("gkeepapi.Keep.authenticate"),
+        patch(
+            "gpsoauth.exchange_token", return_value={"Token": test_master_token}
+        ) as mock_exchange,
+    ):
+        assert await api.async_login_with_token() is True
+        mock_exchange.assert_called_once_with(
+            "first@example.com", test_oauth_token, id_user1_a
+        )
+
+
+async def test_android_id_differs_between_home_assistant_instances(hass):
+    """The same account gets a different Android ID on another HA instance."""
+    with patch(
+        "custom_components.google_keep_sync.api.instance_id.async_get",
+        AsyncMock(side_effect=["instance-one", "instance-two"]),
+    ):
+        first = await _async_resolve_android_id(hass, "first@example.com")
+        second = await _async_resolve_android_id(hass, "first@example.com")
+
+    assert first != second
