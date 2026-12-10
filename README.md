@@ -189,15 +189,13 @@ Below are some examples of how to do this, click to expand.
 
 1.  Install and configure this plugin
 
-1.  Install and configure the Anylist plugin
-
-1.  Create an email notify service in Home assistant
+1.  Create an email notify service in Home Assistant
 
     1. Have the SMTP server, username and password of the email account you will send from.
 
-    1. Setup [creating cards by email]([https://support.atlassian.com/trello/docs/creating-cards-by-email/) in Trello
+    1. Setup [creating cards by email](https://support.atlassian.com/trello/docs/creating-cards-by-email/) in Trello
 
-    1. Add the following to your config.yaml file.
+    1. Add the following to your `configuration.yaml` file.
 
     ```yaml
     notify:
@@ -226,14 +224,20 @@ Below are some examples of how to do this, click to expand.
           domain: todo
           service: add_item
         variables:
+          entity_ids: >-
+            {% set eid = trigger.event.data.service_data.get('entity_id', []) %}
+            {{ [eid] if eid is string else eid }}
           item_name: "{{ trigger.event.data.service_data.item }}"
-          list_name: "{{state_attr((trigger.event.data.service_data.entity_id)[0], 'friendly_name')}}"
-          list_entity_id: "{{ (trigger.event.data.service_data.entity_id)[0] }}"
+          list_entity_id: "{{ entity_ids[0] if entity_ids else '' }}"
+          list_name: "{{ state_attr(list_entity_id, 'friendly_name') }}"
           origin: "{{ trigger.event.origin }}"
     condition:
-      # Update this to the name of your To-do list in Home Assistant.
+      # Update this to the entity ID of your To-do list in Home Assistant.
       - condition: template
-        value_template: "{{ list_entity_id == 'todo.google_keep_to_do' }}"
+        value_template: "{{ 'todo.google_keep_to_do' in entity_ids }}"
+      # Optional: uncomment to process only items added remotely in Google Keep.
+      # - condition: template
+      #   value_template: "{{ origin == 'REMOTE' }}"
     action:
       # Optional: Send a notification of new item in HA.
       - service: notify.persistent_notification
@@ -243,8 +247,8 @@ Below are some examples of how to do this, click to expand.
       - service: notify.email_to_trello_todo
         data:
           title: "{{item_name}}"
-          message:
-      # Complete item from google shopping list. Can also call todo.remove_item to delete it from the list.
+          message: ""
+      # Complete item from Google To-do list. Can also call todo.remove_item to delete it from the list.
       # Update entity_id to the id of your google list in Home Assistant.
       - service: todo.update_item
         target:
@@ -280,14 +284,20 @@ The same process works for Bring Shopping list or any other integrated list to H
           domain: todo
           service: add_item
         variables:
+          entity_ids: >-
+            {% set eid = trigger.event.data.service_data.get('entity_id', []) %}
+            {{ [eid] if eid is string else eid }}
           item_name: "{{ trigger.event.data.service_data.item }}"
-          list_name: "{{state_attr((trigger.event.data.service_data.entity_id)[0],'friendly_name')}}"
-          list_entity_id: "{{ (trigger.event.data.service_data.entity_id)[0] }}"
+          list_entity_id: "{{ entity_ids[0] if entity_ids else '' }}"
+          list_name: "{{ state_attr(list_entity_id, 'friendly_name') }}"
           origin: "{{ trigger.event.origin }}"
     condition:
-      # Update this to the name of your To-do list in Home Assistant.
+      # Update this to the entity ID of your To-do list in Home Assistant.
       - condition: template
-        value_template: "{{ list_entity_id == 'todo.google_keep_shopping_list' }}"
+        value_template: "{{ 'todo.google_keep_shopping_list' in entity_ids }}"
+      # Optional: uncomment to process only items added remotely in Google Keep.
+      # - condition: template
+      #   value_template: "{{ origin == 'REMOTE' }}"
     action:
       # Optional: Send a notification of new item in Home Assistant.
       - service: notify.persistent_notification
@@ -317,7 +327,7 @@ The same process works for Bring Shopping list or any other integrated list to H
 
 ## Limitations
 
-- **Polling Interval**: While changes made in Home Assistant are instantly reflected in Google Keep, changes made in Google Keep are not instantly reflected in Home Assistant. The integration polls Google Keep for updates every 15 minutes. Therefore, any changes made directly in Google Keep will be visible in Home Assistant after the next polling interval.
+- **Polling Interval**: While changes made in Home Assistant are instantly reflected in Google Keep, changes made in Google Keep are not instantly reflected in Home Assistant. The integration polls Google Keep for updates on a polling interval (default 15 minutes, configurable in the integration options). Therefore, any changes made directly in Google Keep will be visible in Home Assistant after the next polling interval.
 
 - **Authentication**: The integration signs in with a token from your browser (see [Getting a Token](#getting-a-token)). Signing in with your password is not supported.
 
@@ -360,7 +370,7 @@ This is expected. After you click `I agree`, the page never finishes loading. Co
 
 ### Sync Delays
 
-- Remember that changes made in Google Keep might not immediately reflect in Home Assistant due to the polling interval of the integration, which is set to every 15 minutes.
+- Remember that changes made in Google Keep might not immediately reflect in Home Assistant due to the polling interval of the integration (default 15 minutes, configurable in options).
 
 ### Connection Issues
 
