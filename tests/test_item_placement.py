@@ -473,6 +473,7 @@ def make_entity(
     api = FakeApi(keep_list)
     coordinator = MagicMock()
     coordinator.api = api
+    coordinator.async_capture_pre_sync_state = AsyncMock()
     coordinator.async_refresh = AsyncMock()
     entity = GoogleKeepTodoListEntity(coordinator, keep_list, "", **options)
     return entity, api, items

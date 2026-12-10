@@ -44,18 +44,46 @@ class GoogleKeepSyncCoordinator(TimestampDataUpdateCoordinator[list[GKeepList]])
         self.api = api
         self.config_entry = entry
         self._user_named_entities: set[str] = set()
+        self._known_item_ids: dict[str, set[str]] = {}
+        self._pre_mutation_lists: dict[str, TodoList] | None = None
         _LOGGER.debug(
             "GoogleKeepSyncCoordinator initialized with %d minute sync interval",
             sync_interval_minutes,
         )
+
+    async def async_capture_pre_sync_state(self) -> None:
+        """Snapshot current list items before an out-of-band API sync mutates them."""
+        if self._pre_mutation_lists is None:
+            self._pre_mutation_lists = await self._parse_gkeep_data_dict(self.data)
+            self._record_known_item_ids(self.data)
+
+    def _record_known_item_ids(self, lists: list[GKeepList] | None) -> None:
+        """Record all item IDs (checked and unchecked) present on each list."""
+        if not isinstance(lists, list):
+            return
+        self._known_item_ids = {
+            keep_list.id: {
+                item.id
+                for item in getattr(keep_list, "items", [])
+                if hasattr(item, "id")
+            }
+            for keep_list in lists
+            if hasattr(keep_list, "id")
+        }
 
     async def _async_update_data(self) -> list[GKeepList]:
         """Fetch data from API and handle deleted entities."""
         try:
             _LOGGER.debug("Starting data update process")
 
-            # Save lists prior to syncing
-            original_lists = await self._parse_gkeep_data_dict()
+            # Save lists prior to syncing (using any snapshot captured before an
+            # out-of-band sync mutated self.data in place)
+            if self._pre_mutation_lists is not None:
+                original_lists = self._pre_mutation_lists
+                self._pre_mutation_lists = None
+            else:
+                self._record_known_item_ids(self.data)
+                original_lists = await self._parse_gkeep_data_dict(self.data)
             _LOGGER.debug("Parsed original lists: %d lists found", len(original_lists))
 
             # Sync data with Google Keep
@@ -104,8 +132,10 @@ class GoogleKeepSyncCoordinator(TimestampDataUpdateCoordinator[list[GKeepList]])
                     f"{deleted_list_ids}"
                 )
 
-            # Save lists after syncing
-            updated_lists = await self._parse_gkeep_data_dict()
+            # Save lists after syncing from the freshly returned synced_lists
+            # (self.data is not updated until _async_update_data returns, and a
+            # full resync replaces gkeepapi's list instances).
+            updated_lists = await self._parse_gkeep_data_dict(synced_lists)
             _LOGGER.debug("Parsed updated lists: %d lists found", len(updated_lists))
 
             # Compare both list for changes, and fire event for changes
@@ -113,6 +143,7 @@ class GoogleKeepSyncCoordinator(TimestampDataUpdateCoordinator[list[GKeepList]])
                 original_lists,
                 updated_lists,
             )
+            self._record_known_item_ids(synced_lists)
             _LOGGER.debug("Found %d new items", len(new_items))
 
             await self._notify_new_items(new_items)
@@ -127,13 +158,16 @@ class GoogleKeepSyncCoordinator(TimestampDataUpdateCoordinator[list[GKeepList]])
             _LOGGER.error("Error communicating with API: %s", error, exc_info=True)
             return self.data
 
-    async def _parse_gkeep_data_dict(self) -> dict[str, TodoList]:
+    async def _parse_gkeep_data_dict(
+        self, lists: list[GKeepList] | None = None
+    ) -> dict[str, TodoList]:
         """Parse unchecked gkeep data to a dictionary, with the list id as the key."""
         _LOGGER.debug("Parsing Google Keep data")
         all_keep_lists = {}
+        source_lists = self.data if lists is None else lists
 
         # for each list
-        for keep_list in self.data or []:
+        for keep_list in source_lists or []:
             # get all the unchecked items only
             items = {
                 item.id: TodoItem(summary=item.text, checked=item.checked)
@@ -180,8 +214,13 @@ class GoogleKeepSyncCoordinator(TimestampDataUpdateCoordinator[list[GKeepList]])
                 # get original list with updated_list_id
                 original_list = original_lists[updated_list_id]
 
-                # if todo is not in original list, then it is new
-                if updated_list_item_id not in original_list.items:
+                # if todo was neither unchecked nor checked on the list before
+                # syncing, then it is a genuinely new remote item
+                previously_known_ids = self._known_item_ids.get(updated_list_id, set())
+                if (
+                    updated_list_item_id not in original_list.items
+                    and updated_list_item_id not in previously_known_ids
+                ):
                     # Get HA List entity_id for _gkeep_list_id
                     entity_reg = entity_registry.async_get(self.hass)
                     uuid = f"{DOMAIN}.list.{updated_list_id}"

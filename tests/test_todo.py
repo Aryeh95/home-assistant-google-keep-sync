@@ -1039,3 +1039,31 @@ async def test_new_item_placement_follows_the_config_entry(mock_api, placement):
     mock_api.async_create_todo_item.assert_called_once_with(
         "chores", "Stamps", at_top=placement == "top"
     )
+
+
+@pytest.mark.parametrize(
+    ("action", "kwargs"),
+    [
+        ("async_move_item", {"item": "Stamps", "after": "Envelopes"}),
+        ("async_indent_item", {"item": "Envelopes"}),
+        ("async_unindent_item", {"item": "Stamps"}),
+    ],
+)
+async def test_placement_actions_capture_state_before_syncing(mock_api, action, kwargs):
+    """Items the actions pull in before the change must still fire add_item."""
+    keep_list, _ = _keep_list("Stamps", "Envelopes")
+    calls = []
+    coordinator = MagicMock()
+    coordinator.api = mock_api
+    coordinator.async_capture_pre_sync_state = AsyncMock(
+        side_effect=lambda: calls.append("capture")
+    )
+    mock_api.async_change_list = AsyncMock(
+        side_effect=lambda *args: calls.append("change")
+    )
+    coordinator.async_refresh = AsyncMock(side_effect=lambda: calls.append("refresh"))
+
+    entity = GoogleKeepTodoListEntity(coordinator, keep_list, "")
+    await getattr(entity, action)(**kwargs)
+
+    assert calls == ["capture", "change", "refresh"]
